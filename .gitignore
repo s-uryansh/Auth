@@ -1,0 +1,31 @@
+# Prerequisites
+vcpkg/
+vcpkg_installed/
+
+# Build directory
+build/
+build_android/
+build_android_arm64/
+bin/
+lib/
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.patch
+
+# OS files
+.DS_Store
+Thumbs.db
+
+TMPS_Auth.pdf
+AGENTS.md
+.claude/
+DECISIONS.md
+PLAN.md
+SPEC.md
+SYNC_REPORT.md
+.superpowers/
+main.tex
+graphify-out

@@ -1,60 +1,189 @@
-# Auth Protocol — Version History & Benchmark Analysis
+# Auth
 
-This documentation branch provides a centralized reference for the evolution of the Auth protocol across three iterative versions. It tracks cryptographic backend transitions, security enhancements, and comparative performance benchmarks.
+[![CI](https://github.com/s-uryansh/Auth/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/s-uryansh/Auth/actions/workflows/ci.yml)
+![C++17](https://img.shields.io/badge/C%2B%2B-17-blue)
+![Qt 6](https://img.shields.io/badge/Qt-6-41CD52?logo=qt&logoColor=white)
 
----
+Auth is a C++17 Qt application containing an in-memory registration/login demo and a device-local encrypted password vault. Its protocol library uses ML-KEM-768, AES-256-GCM, SHA-256, HMAC, and Argon2id.
 
-## Repository Structure
+After a successful login, the app shows Password Manager. Auth accounts last only for the current run. The vault is stored separately on the device and is not tied to an Auth username.
 
-```text
-Documentation/Comparison/
-├── media/
-│   └── Comparision(May 20).png  # Latency & Stability visualization
-├── README.md                    # This master overview
-├── Version_1/
-│   └── README.md                # V1: RSA-2048 OAEP baseline
-├── Version_2/
-│   └── README.md                # V2: Protocol hardening (Split-knowledge)
-└── Version_3/
-    └── README.md                # V3: Post-quantum upgrade (ML-KEM-768)
+## Getting started
 
+```bash
+git clone --branch AuthV3 --single-branch https://github.com/s-uryansh/Auth.git
+cd Auth
+make setup
 ```
 
----
+`make setup` installs Ubuntu/Debian command-line build packages and OpenJDK 17, bootstraps vcpkg, and installs the desktop manifest dependencies. If Android command-line tools are already installed, it can also install Android SDK platform/build tools and the NDK, and then build the Android vcpkg dependencies. It asks `sdkmanager` to show the Android license prompts; review and accept them yourself.
 
-## Version Chronology
+Qt 6 requires a manual account/download step. At the end of setup, follow the printed instructions to sign in or create a Qt account, download the Qt Online Installer, and install the Qt 6.12.0 Linux desktop GCC 64-bit and Android arm64-v8a kits. Include Core, Gui, Widgets, Qt Svg, and the Android deployment tools. The default kit locations are `$HOME/Qt/6.12.0/gcc_64` and `$HOME/Qt/6.12.0/android_arm64_v8a`; override `QT_HOST_PREFIX` or `QT_ANDROID_PREFIX` if you choose different paths. If `sdkmanager` was not found, install Google's Android command-line tools and follow the SDK/NDK commands printed by `make setup`.
 
-| Version | Focus | Cryptographic Primitive |
-| --- | --- | --- |
-| **V1** | Baseline | RSA-2048 OAEP |
-| **V2** | Hardening | RSA-2048 OAEP + Server Nonce (R) |
-| **V3** | PQC Migration | ML-KEM-768 + AES-256-GCM (FIPS 203) |
+After installing Qt and any remaining Android tools, check readiness with `make preflight-desktop` and `make preflight-android`.
 
----
+## Make targets
 
-## Performance Comparison (n=5 runs)
+Run these from the project root:
 
-### Authentication Speedup
+| Command | Purpose |
+| --- | --- |
+| `make` or `make all` | Build desktop first, then package the Android APK |
+| `make build` | Configure and build desktop targets |
+| `make test` | Build desktop targets and run the protocol, helper, vault, and storage tests |
+| `make ui` | Build and launch the Qt application |
+| `make demo` | Build and launch the console demo |
+| `make clean` | Remove the desktop build directory |
+| `make android` | Configure and package the arm64-v8a debug APK |
+| `make android-clean` | Remove the Android build directory |
+| `make setup` | Install command-line prerequisites and vcpkg dependencies; print remaining manual setup steps |
+| `make preflight-desktop` | Check desktop build prerequisites without building |
+| `make preflight-android` | Check Android packaging prerequisites without building |
+| `make preflight-test` | Check the CTest runner |
+| `make help` | Show available targets |
 
-V3 significantly outperforms previous versions due to the efficiency of lattice-based decapsulation over modular exponentiation.
+Build targets check the prerequisites they use before doing work. Desktop targets check the desktop toolchain; Android packaging checks Android toolchain requirements; `make all` checks both and builds sequentially. `make test` checks desktop prerequisites and the test runner. Help and cleanup targets do not require build toolchains. The three `preflight-*` targets can be run directly to inspect a profile without building.
 
-### Stability & Tail Latency
+After a successful target finishes, Make verifies its expected build artifacts and prints a visible success message with their paths. `make all` prints a final combined desktop and Android success message with the desktop app, console demo, and APK locations. A failed build, test run, or missing APK does not print a success message.
 
-V3 exhibits a tighter p99 distribution, providing more predictable authentication times under load.
+## Implementation workflows
 
----
+### Auth registration and login
 
-## Key Security Enhancements
+Accounts are kept in memory for the current app run. Registration validates input and credentials before creating a record. Only a successful login unlocks the gated application features.
 
-* **V2 Split-Knowledge:** Introduced server-side nonce `R` to mask secrets. Requires simultaneous compromise of device and server to mount offline dictionary attacks.
-* **V3 Post-Quantum Security:** Replaced RSA with ML-KEM-768. Protects against "harvest-now, decrypt-later" attacks by providing IND-CCA2 security resistant to Shor’s algorithm.
+```mermaid
+flowchart TD
+    A[Enter username and password] --> B{Register or login?}
+    B -->|Register| C{Both fields present?}
+    C -->|No| D[Show input error]
+    C -->|Yes| E{Username already registered?}
+    E -->|Yes| F[Reject duplicate username]
+    E -->|No| G{Password meets policy?}
+    G -->|No| H[Reject password]
+    G -->|Yes| I[Generate nonce salt and secret]
+    I --> J[Create encrypted registration record]
+    J --> K[Store salt and account record in memory]
+    K --> L[Clear password input]
+    B -->|Login| M{Fields present and user registered?}
+    M -->|No| N[Show login error]
+    M -->|Yes| O[Hash password with local salt]
+    O --> P[Verify encrypted server record]
+    P --> Q[Clear password and hash buffers]
+    Q --> R{Authentication succeeded?}
+    R -->|No| S[Keep gated features hidden]
+    R -->|Yes| T[Show authenticated application features]
+```
 
----
+Registration passwords need at least eight Unicode code points, an ASCII uppercase letter, an ASCII lowercase letter, a digit, and an ASCII punctuation character.
 
-## Accessing Detailed Documentation
+### Password Manager
 
-Refer to the specific version directories for full technical specifications:
+The website index remains searchable while the vault is locked. Credential contents are encrypted in the vault file.
 
-* **[Version 1 Details](https://github.com/s-uryansh/Auth/blob/main/Version_1/README.md)**: Original protocol specification and baseline metrics.
-* **[Version 2 Details](https://github.com/s-uryansh/Auth/blob/main/Version_2/README.md)**: Implementation details on `B⊕R` masking and split-knowledge rationale.
-* **[Version 3 Details](https://github.com/s-uryansh/Auth/blob/main/Version_3/README.md)**: FIPS 203 hybrid KEM/DEM integration and post-quantum security analysis.
+```mermaid
+flowchart TD
+    A[Open Password Manager] --> B{Vault file exists?}
+    B -->|No| C[Set master password]
+    C --> D[Generate vault salt and derive key]
+    D --> E[Encrypt empty vault and save file]
+    E --> F[Show Add Credential]
+    B -->|Yes| G[Load vault metadata and website index]
+    G --> H[Show searchable website list while locked]
+    H --> I{Choose action}
+    I -->|Search| H
+    I -->|Add credential| J{Key available for this operation?}
+    J -->|No| K[Request master password]
+    K --> L[Derive key and decrypt vault]
+    L -->|Wrong password or damaged file| M[Keep vault locked and report error]
+    L -->|Success| N[Validate URL and save encrypted credential]
+    J -->|Yes| N
+    I -->|Select website| O{Viewing session unlocked?}
+    O -->|No| P[Request master password]
+    P --> Q[Derive key and decrypt entries]
+    Q -->|Failure| M
+    Q -->|Success| R[Start ten-minute reveal session]
+    O -->|Yes| S[Show credentials for selected website]
+    R --> S
+    S --> T[Copy username or password or open website]
+    S --> U{Ten minutes elapsed?}
+    U -->|No| S
+    U -->|Yes| V[Clear credential views entries and key]
+    V --> H
+```
+
+### QR Sync status
+
+QR Sync implements Protocol 4 (VaultSync) from `TMPS_Auth.pdf` end to end on one
+machine via loopback and is wired for two devices on a LAN. The **Old Device** shows a
+pairing QR containing its one-time ML-KEM-768 public key; the **New Device** scans it
+with the camera, connects, and both compare the Short Authentication String. The user
+approves on the Old Device only.
+
+```mermaid
+flowchart TD
+    A[OD: Generate ML-KEM-768 keypair] --> B[OD: Show QR code with PKn]
+    B --> C[ND: Scan QR code]
+    C --> D[ND: Connect to OD via TCP]
+    D --> E[Both: Compute SAS from PKn and ID]
+    E --> F[User: Compare SAS codes]
+    F --> G[OD: User approves]
+    G --> H[OD: Sign sigma_OD]
+    H --> I[ND: Verify sigma_OD]
+    I --> J[ND: Sign sigma_ND + encapsulate ML-KEM-768]
+    J --> K[OD: Verify sigma_ND]
+    K --> L[OD: Decapsulate + send vault]
+    L --> M[ND: Decrypt + merge vault]
+```
+
+Device signing uses a software ECDSA P-256 signer. TPM 2.0 and Android Keystore code
+exists in the project but is not instantiated or called at runtime; no PIN prompt or
+hardware access occurs. Pairing codes expire after five minutes and each session is
+single-use: the vault is released exactly once per verified approval, and a failed
+import never reports success. Verified peer keys are stored in the encrypted trusted-
+device list inside each vault for later recognition and revocation.
+
+All Protocol 4 authorization gates remain enforced: ML-KEM-768 key encapsulation, SAS
+visual comparison, OD explicit approval, signature verification on both sides before
+vault release, and single-use session consumption. Camera access and two physical-
+device pairing still require validation on real hardware.
+
+### Make target routing
+
+Each target runs only the prerequisite checks needed for its work. `help` and cleanup targets stay available even when a build toolchain is missing.
+
+## Build requirements
+
+Desktop builds require CMake 3.20 or newer, a C++17 compiler, Git, vcpkg and the manifest dependencies (including ZXing-C++), Qt 6 Core/Gui/Widgets/Multimedia and its Qt Svg CMake dependency, and the host GTest package. TPM 2.0 and Android Keystore code exists in the project but is not used by the working app; no `libtss2-dev` or TPM device access is required. Android packaging also needs a Qt Android arm64 kit with those Qt modules, the Qt host deployment tool, a JDK with both `java` and `javac`, an Android NDK, and an SDK with API 30 or newer plus Android build-tools. The Qt kit provides the Gradle wrapper; its user cache must be writable. System-wide Gradle and `adb` are not used by these targets.
+
+`make setup` currently supports Ubuntu and Debian through `apt-get`. It does not install Qt because Qt requires the account-based installer and kit selection described above. Android SDK command-line tools are also a separate Google download; once installed, setup uses `sdkmanager` to install API 35, build-tools 35.0.0, and NDK 27.2.12479018. Android SDK licenses are shown interactively for you to review and accept.
+
+The preflight checks installed paths locally and reports all missing requirements for the selected target with `✗` diagnostics. Install or configure the missing item before retrying. It does not check network availability; vcpkg may need network access when dependencies are first installed.
+
+## Path and tool overrides
+
+The Makefile uses local defaults that can be overridden on the command line or through the environment.
+
+| Variable | Default |
+| --- | --- |
+| `VCPKG_ROOT` | `$HOME/vcpkg` |
+| `TOOLCHAIN` | `$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake` |
+| `VCPKG_INSTALLED_DIR` | `vcpkg_installed/x64-linux` in this checkout |
+| `QT_HOST_PREFIX` | `/home/s-uryansh/Qt/6.12.0/gcc_64` |
+| `QT_ANDROID_PREFIX` | `/home/s-uryansh/Qt/6.12.0/android_arm64_v8a` |
+| `ANDROID_NDK` | `ANDROID_NDK_HOME`, then `ANDROID_NDK_ROOT` |
+| `ANDROID_SDK_ROOT` | `$HOME/Android/Sdk` |
+| `GRADLE_USER_HOME` | `$HOME/.gradle` |
+| `BUILD_DIR` | `build` |
+| `ANDROID_BUILD_DIR` | `build_android_arm64` |
+| `CMAKE_BIN`, `CXX_BIN`, `CTEST_BIN` | `cmake`, `c++`, `ctest` |
+
+Git and Java are found on `PATH`; Java can also be selected with `JAVA_HOME`. If the default Gradle cache is not writable, set `GRADLE_USER_HOME` to a writable directory. Example: `make android ANDROID_NDK=/path/to/ndk ANDROID_SDK_ROOT=/path/to/sdk`.
+
+## Outputs
+
+- Desktop Qt application: `build/AuthQt`
+- Console demo: `build/AuthUI`
+- Android debug APK: `build_android_arm64/android-build/build/outputs/apk/debug/android-build-debug.apk`
+
+The Android APK uses arm64-v8a with minimum and target SDK 30. It is a debug package and is not configured for Play Store release signing.
